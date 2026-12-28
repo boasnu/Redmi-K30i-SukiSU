@@ -1,4 +1,4 @@
-name: K30i experimental Non-GKI SukiSU Nova
+name: K30i experimental Non-GKI SukiSU builtin
 on: workflow_dispatch
 permissions:
   contents: read
@@ -12,55 +12,15 @@ jobs:
           repository: MiCode/Xiaomi_Kernel_OpenSource
           ref: 61e4abf674639d96a710cd9de44e68ec26eb09dd
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: SukiSU-Nova/SukiSU-Nova
-          ref: 4d2be92086794b33afad813e7e032dab99a97623
-          path: KernelSU
-          fetch-depth: 0
-          persist-credentials: false
       - name: Build test image
         shell: bash
         run: |
           set -eo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi clang-14 lld-14
-          src=KernelSU/kernel/core/init.c
-          grep -q "^MODULE_IMPORT_NS(VFS_internal_" "$src"
-          sed -i "/^MODULE_IMPORT_NS(VFS_internal_/i #ifdef MODULE_IMPORT_NS" "$src"
-          sed -i "/^MODULE_IMPORT_NS(VFS_internal_/a #endif" "$src"
-          if [ ! -f include/linux/pgtable.h ]; then
-            test -f arch/arm64/include/asm/pgtable.h
-            sed -i "s|<linux/pgtable.h>|<asm/pgtable.h>|" KernelSU/kernel/feature/sucompat.c
-          fi
+          git clone --single-branch -b builtin https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git KernelSU
+          git -C KernelSU checkout --detach c776d8abddc2e67a4cfed5f2b6acff0f6869ada1
           ln -s ../KernelSU/kernel drivers/kernelsu
-          # 4.19 lacks the nofault string helper. Keep faults disabled while copying.
-          su=KernelSU/kernel/feature/sucompat.c
-          if ! grep -q 'strncpy_from_user_nofault' include/linux/uaccess.h; then
-            cat > KernelSU/kernel/feature/k30_nofault.h <<'HEADER'
-          #include <linux/uaccess.h>
-          static inline long k30_copy_string_nofault(char *dst, const char __user *src, long count)
-          {
-              long n;
-              if (count <= 0)
-                  return 0;
-              pagefault_disable();
-              n = strncpy_from_user(dst, src, count);
-              pagefault_enable();
-              if (n < 0) {
-                  dst[0] = 0;
-                  return n;
-              }
-              if (n >= count) {
-                  dst[count - 1] = 0;
-                  return count;
-              }
-              return n + 1;
-          }
-          HEADER
-            sed -i '1i #include "k30_nofault.h"' "$su"
-            sed -i 's/strncpy_from_user_nofault(/k30_copy_string_nofault(/g' "$su"
-          fi
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           export PATH=/usr/lib/llvm-14/bin:$PATH
@@ -69,14 +29,11 @@ jobs:
           readelf -h /tmp/probe.o | grep AArch64
           args=(O=out ARCH=arm64 "CC=clang --target=aarch64-linux-gnu -B/usr/aarch64-linux-gnu/bin/" LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- HOSTCFLAGS=-fcommon)
           make "${args[@]}" vendor/picasso_user_defconfig
-          scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -d KPM
+          scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -e KALLSYMS_ALL -d KSU_SUSFS -d KSU_FEATURE_ADBROOT -d KSU_SHELL_HAS_SU_ALWAYS -d KPM
           make "${args[@]}" olddefconfig
           grep -x CONFIG_KSU=y out/.config
           make "${args[@]}" -j$(nproc) security/selinux/ 2>&1 | tee build.log
           test -s out/security/selinux/flask.h
-          sed -i "1i #include <linux/sched/signal.h>" KernelSU/kernel/supercall/dispatch.c
-          sed -i "1i #include <linux/sched/task.h>" KernelSU/kernel/policy/allowlist.c
-          sed -i "s|<linux/minmax.h>|<linux/kernel.h>|" KernelSU/kernel/sulog/event.c
           make "${args[@]}" -k -j$(nproc) drivers/kernelsu/ 2>&1 | tee -a build.log
           make "${args[@]}" -j$(nproc) Image.gz 2>&1 | tee -a build.log
           test -s out/arch/arm64/boot/Image.gz
