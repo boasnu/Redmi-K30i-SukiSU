@@ -72,7 +72,12 @@ jobs:
           scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -d KPM
           make "${args[@]}" olddefconfig
           grep -x CONFIG_KSU=y out/.config
-          make "${args[@]}" -k -j$(nproc) drivers/kernelsu/ 2>&1 | tee build.log
+          make "${args[@]}" -j$(nproc) security/selinux/ 2>&1 | tee build.log
+          test -s out/security/selinux/flask.h
+          sed -i "1i #include <linux/sched/signal.h>" KernelSU/kernel/supercall/dispatch.c
+          sed -i "1i #include <linux/sched/task.h>" KernelSU/kernel/policy/allowlist.c
+          sed -i "s|<linux/minmax.h>|<linux/kernel.h>|" KernelSU/kernel/sulog/event.c
+          make "${args[@]}" -k -j$(nproc) drivers/kernelsu/ 2>&1 | tee -a build.log
           make "${args[@]}" -j$(nproc) Image.gz 2>&1 | tee -a build.log
           test -s out/arch/arm64/boot/Image.gz
       - uses: actions/upload-artifact@v4
