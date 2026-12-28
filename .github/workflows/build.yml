@@ -1,4 +1,4 @@
-name: K30i experimental Non-GKI
+name: K30i experimental Non-GKI SukiSU Nova
 on: workflow_dispatch
 permissions:
   contents: read
@@ -14,8 +14,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: SukiSU-Ultra/SukiSU-Ultra
-          ref: 4bec532dd447e2852aa8932afa768255350c103a
+          repository: SukiSU-Nova/SukiSU-Nova
+          ref: 4d2be92086794b33afad813e7e032dab99a97623
           path: KernelSU
           fetch-depth: 0
           persist-credentials: false
@@ -34,7 +34,7 @@ jobs:
           readelf -h /tmp/probe.o | grep AArch64
           args=(O=out ARCH=arm64 "CC=clang --target=aarch64-linux-gnu -B/usr/aarch64-linux-gnu/bin/" LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- HOSTCFLAGS=-fcommon)
           make "${args[@]}" vendor/picasso_user_defconfig
-          scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -d KSU_SUSFS -d KSU_FEATURE_ADBROOT -d KPM
+          scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -d KPM
           make "${args[@]}" olddefconfig
           grep -x CONFIG_KSU=y out/.config
           make "${args[@]}" -j$(nproc) Image.gz 2>&1 | tee build.log
