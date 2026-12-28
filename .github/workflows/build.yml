@@ -34,6 +34,33 @@ jobs:
             sed -i "s|<linux/pgtable.h>|<asm/pgtable.h>|" KernelSU/kernel/feature/sucompat.c
           fi
           ln -s ../KernelSU/kernel drivers/kernelsu
+          # 4.19 lacks the nofault string helper. Keep faults disabled while copying.
+          su=KernelSU/kernel/feature/sucompat.c
+          if ! grep -q 'strncpy_from_user_nofault' include/linux/uaccess.h; then
+            cat > KernelSU/kernel/feature/k30_nofault.h <<'HEADER'
+          #include <linux/uaccess.h>
+          static inline long k30_copy_string_nofault(char *dst, const char __user *src, long count)
+          {
+              long n;
+              if (count <= 0)
+                  return 0;
+              pagefault_disable();
+              n = strncpy_from_user(dst, src, count);
+              pagefault_enable();
+              if (n < 0) {
+                  dst[0] = 0;
+                  return n;
+              }
+              if (n >= count) {
+                  dst[count - 1] = 0;
+                  return count;
+              }
+              return n + 1;
+          }
+          HEADER
+            sed -i '1i #include "k30_nofault.h"' "$su"
+            sed -i 's/strncpy_from_user_nofault(/k30_copy_string_nofault(/g' "$su"
+          fi
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           export PATH=/usr/lib/llvm-14/bin:$PATH
@@ -45,7 +72,8 @@ jobs:
           scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -d KPM
           make "${args[@]}" olddefconfig
           grep -x CONFIG_KSU=y out/.config
-          make "${args[@]}" -j$(nproc) Image.gz 2>&1 | tee build.log
+          make "${args[@]}" -k -j$(nproc) drivers/kernelsu/ 2>&1 | tee build.log
+          make "${args[@]}" -j$(nproc) Image.gz 2>&1 | tee -a build.log
           test -s out/arch/arm64/boot/Image.gz
       - uses: actions/upload-artifact@v4
         if: always()
