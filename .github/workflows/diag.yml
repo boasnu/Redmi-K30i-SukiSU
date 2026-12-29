@@ -1,0 +1,43 @@
+name: diag gsi genksyms
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: MiCode/Xiaomi_Kernel_OpenSource
+          ref: 61e4abf674639d96a710cd9de44e68ec26eb09dd
+          persist-credentials: false
+      - name: Diagnose gsi modversion
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p results
+          exec > >(tee results/diag.log) 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi clang-14 lld-14
+          sed -i '/^config MODULE_REL_CRCS$/,/^$/ s/^\tdepends on MODVERSIONS$/&\n\tdefault y/' init/Kconfig
+          export PATH=/usr/lib/llvm-14/bin:$PATH
+          args=(O=out ARCH=arm64 "CC=clang --target=aarch64-linux-gnu -B/usr/aarch64-linux-gnu/bin/" LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- HOSTCFLAGS=-fcommon)
+          make "${args[@]}" vendor/picasso_user_defconfig
+          scripts/config --file out/.config -e MODULE_REL_CRCS
+          make "${args[@]}" olddefconfig
+          grep -E "^CONFIG_(MODVERSIONS|MODULE_REL_CRCS)=" out/.config
+          make "${args[@]}" -j$(nproc) V=1 drivers/platform/msm/gsi/gsi.o > results/gsi-build.log 2>&1 || true
+          ls -la out/drivers/platform/msm/gsi/ results/ || true
+          cp out/drivers/platform/msm/gsi/gsi.symversions results/ || true
+          cp out/drivers/platform/msm/gsi/.gsi.o.cmd results/ || true
+          grep -n "gsi_write_channel_scratch" out/drivers/platform/msm/gsi/gsi.symversions || true
+          grep -c "__crc_" out/drivers/platform/msm/gsi/gsi.symversions || true
+          grep -n "genksyms\|expand undefined\|export undefined" results/gsi-build.log | head -40 || true
+          nm out/drivers/platform/msm/gsi/gsi.o 2>/dev/null | grep -i "crc_gsi_write_channel\|gsi_write_channel_scratch" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gsi-diag
+          include-hidden-files: true
+          path: results/
