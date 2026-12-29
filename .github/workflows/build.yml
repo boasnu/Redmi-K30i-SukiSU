@@ -23,15 +23,43 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          # clang-14 turns strcpy() into stpcpy(); 4.19 has no stpcpy(), provide it
+          cat >> lib/string.c <<'PATCH'
+
+          #ifndef __HAVE_ARCH_STPCPY
+          /**
+           * stpcpy - copy a string from src to dest returning a pointer to the new end
+           * of dest
+           * @dest: where to copy the string to
+           * @src: where to copy the string from
+           */
+          char *stpcpy(char *dest, const char *src)
+          {
+          	char *p = dest;
+
+          	while ((*p = *src) != '\0') {
+          		p++;
+          		src++;
+          	}
+
+          	return p;
+          }
+          EXPORT_SYMBOL(stpcpy);
+          #endif
+          PATCH
+          # lld refuses R_AARCH64_ABS32 on __crc_* symbols; store the CRCs PC-relative
+          sed -i '/^config MODULE_REL_CRCS$/,/^$/ s/^\tdepends on MODVERSIONS$/&\n\tdefault y/' init/Kconfig
+          grep -A3 '^config MODULE_REL_CRCS$' init/Kconfig
           export PATH=/usr/lib/llvm-14/bin:$PATH
           test -x /usr/aarch64-linux-gnu/bin/as
           clang --target=aarch64-linux-gnu -B/usr/aarch64-linux-gnu/bin/ -fno-integrated-as -x c -c /dev/null -o /tmp/probe.o
           readelf -h /tmp/probe.o | grep AArch64
           args=(O=out ARCH=arm64 "CC=clang --target=aarch64-linux-gnu -B/usr/aarch64-linux-gnu/bin/" LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- HOSTCFLAGS=-fcommon)
           make "${args[@]}" vendor/picasso_user_defconfig
-          scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -e KALLSYMS_ALL -d KSU_SUSFS -d KSU_FEATURE_ADBROOT -d KSU_SHELL_HAS_SU_ALWAYS -d KPM
+          scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -e KALLSYMS_ALL -e MODULE_REL_CRCS -d KSU_SUSFS -d KSU_FEATURE_ADBROOT -d KSU_SHELL_HAS_SU_ALWAYS -d KPM
           make "${args[@]}" olddefconfig
           grep -x CONFIG_KSU=y out/.config
+          grep -x CONFIG_MODULE_REL_CRCS=y out/.config
           make "${args[@]}" -j$(nproc) security/selinux/ 2>&1 | tee build.log
           test -s out/security/selinux/flask.h
           make "${args[@]}" -k -j$(nproc) drivers/kernelsu/ 2>&1 | tee -a build.log
